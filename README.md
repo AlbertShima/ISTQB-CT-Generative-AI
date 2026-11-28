@@ -29,11 +29,11 @@ All content is based on the official **CT-GenAI Syllabus v1.0 (25/07/2025)**.
 Requires [Node.js](https://nodejs.org/) (any recent version). There are no dependencies to install.
 
 ```bash
-git clone https://github.com/AlbertShima/istqb-genai-practice.git
+git clone https://github.com/AlbertShima/ISTQB-CT-Generative-AI.git
 ```
 
 ```bash
-cd istqb-genai-practice
+cd ISTQB-CT-Generative-AI
 ```
 
 ```bash
