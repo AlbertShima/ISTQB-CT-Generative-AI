@@ -240,3 +240,18 @@ h4 { font-size: 1rem; margin: 1.2rem 0 .4rem; color: var(--green-strong); }
 .modal .btn-row { justify-content: flex-end; }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(20px); z-index: 70; background: var(--gray-dark); color: var(--white); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: calc(100% - 32px); }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Official exams */
+.exam-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.exam-facts > div { background: var(--green-soft); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; }
+.exam-facts b { font-size: 1.6rem; color: var(--green-strong); font-variant-numeric: tabular-nums; }
+.exam-facts span { font-size: .85rem; }
+.link-list { margin: 0; padding-left: 18px; }
+.link-list li { margin: 6px 0; }
+.match { display: flex; flex-direction: column; gap: 8px; }
+.match-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 12px; border: 1.5px solid var(--gray-line); border-radius: 8px; }
+.match-row.right { border-color: var(--green); background: var(--green-soft); }
+.match-row.wrong { border-color: var(--gray); background: var(--gray-soft); }
+.match-row select { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--gray-line); background: var(--white); color: var(--gray); font: inherit; }
+.match-fix { grid-column: 1 / -1; font-size: .85rem; color: var(--green-strong); font-weight: 600; }
+@media (max-width: 600px) { .match-row { grid-template-columns: 1fr; } }

@@ -21,6 +21,11 @@ All content is based on the official **CT-GenAI Syllabus v1.0 (25/07/2025)**.
   - **Weak points** with a one-click *focused practice* that generates questions for those objectives
   - History of attempts
 - ⏱ **Mock exam**: 40 questions across all chapters (weighted by syllabus training time), 60-minute timer
+- 🏛 **Official exams** tab:
+  - **ISTQB® Sample Exam A (official)**: all 40 questions (46 points, pass at 30), with a 60-minute timer, points-based scoring and the official justification for every option
+  - The 3 additional ordering and matching questions from the sample exam's appendix
+  - Links to the other official samples (ASTQB sample exam, Sample Exam A v1.1 on iSQI)
+  - Real exam questions are confidential and never published, so these sample exams are the closest official material
 - Options are shuffled on every attempt, so you learn the content and not the letter
 - Progress is saved in your browser (localStorage), with **export/import** to JSON
 
@@ -80,6 +85,9 @@ For "Select TWO" questions, use 5 options and `a: [i, j]`. Questions after numbe
 
 ## Disclaimer
 
-The questions are original practice questions written for this app. They are **not** official ISTQB® exam questions.
+The chapter tests, adaptive practice and mock exam use original practice questions written for this app. They are **not** official ISTQB® exam questions.
+
+`js/data/official-exam-a.js` contains the ISTQB® CT-GenAI Sample Exam set A v1.0 and its answers, © International Software Testing Qualifications Board (ISTQB®), authors Abbas Ahmad, Alessandro Collino and Bruno Legeard. It is reproduced for non-commercial exam preparation with the source acknowledged, as the sample exam's copyright notice permits. Official files: [questions](https://istqb.org/wp-content/uploads/sdm-uploads/ISTQB-CT-GenAI_Sample-Exam-A-Questions_v1.0.pdf), [answers](https://atsqa.org/assets/documents/ISTQB-CT-GenAI_Sample-Exam-A-Answers_v1.0.pdf).
+
 Check the official exam structure (number of questions, points, duration) with iSQI / ISTQB® for your exam session.
 ISTQB® is a registered trademark of the International Software Testing Qualifications Board.

@@ -37,6 +37,36 @@
     });
   });
 
+  // Official sample exams (kept out of BANK so chapter tests and practice stay separate,
+  // but included in the learning-objective statistics).
+  var OFFICIAL = (window.OFFICIAL_EXAMS || []).map(function (ex) {
+    function build(raw, i, part) {
+      var q = {
+        id: "off-" + ex.id + "-" + part + String(i + 1).padStart(2, "0"),
+        ch: LO_INDEX[raw.lo] ? LO_INDEX[raw.lo].chapter : 0,
+        lo: raw.lo, pts: raw.pts || 1, official: ex.id,
+        num: part === "x" ? "A" + (i + 1) : String(i + 1),
+        stem: raw.q
+      };
+      if (raw.type === "match") {
+        q.type = "match"; q.items = raw.items; q.choices = raw.choices; q.key = raw.key; q.why = raw.why;
+        q.options = []; q.answer = [];
+      } else {
+        q.options = raw.o.map(function (o) { return { text: o[0], why: o[1] }; });
+        q.answer = Array.isArray(raw.a) ? raw.a.slice().sort() : [raw.a];
+      }
+      BY_ID[q.id] = q;
+      return q;
+    }
+    return {
+      meta: ex,
+      questions: ex.questions.map(function (r, i) { return build(r, i, "q"); }),
+      extra: (ex.extra || []).map(function (r, i) { return build(r, i, "x"); })
+    };
+  });
+  var ALL_Q = BANK.concat.apply(BANK, OFFICIAL.map(function (e) { return e.questions.concat(e.extra); }));
+  function officialById(id) { return OFFICIAL.filter(function (e) { return e.meta.id === id; })[0]; }
+
   function chapterQuestions(chId) { return BANK.filter(function (q) { return q.ch === chId; }); }
   function testQuestions(chId, t) { return BANK.filter(function (q) { return q.ch === chId && q.test === t; }); }
   function chapterById(id) { return CHAPTERS.filter(function (c) { return c.id === id; })[0]; }
@@ -76,7 +106,7 @@
   function qStat(id) { return state.q[id]; }
 
   function loStats(code) {
-    var qs = BANK.filter(function (q) { return q.lo === code; });
+    var qs = ALL_Q.filter(function (q) { return q.lo === code; });
     var seen = 0, n = 0, c = 0, lastOk = 0;
     qs.forEach(function (q) {
       var s = qStat(q.id);
@@ -129,6 +159,7 @@
       orders: {}, answers: {}, submitted: false,
       startedAt: Date.now(), submittedAt: null,
       timeLimitSec: opts.timeLimitSec || 0,
+      points: !!opts.points, passPoints: opts.passPoints || 0,
       back: opts.back || "#dashboard"
     };
     qids.forEach(function (id) {
@@ -213,7 +244,34 @@
     newSession("mock", "mock", "Mock exam (" + MOCK_SIZE + " questions, " + MOCK_MINUTES + " min)", ids, { shuffleOptions: true, timeLimitSec: MOCK_MINUTES * 60, back: "#dashboard" });
   }
 
-  function isCorrect(q, sel) { return sameSet(sel || [], q.answer); }
+  function isCorrect(q, sel) {
+    sel = sel || [];
+    if (q.type === "match") return q.key.every(function (k, i) { return sel[i] === k; });
+    return sameSet(sel, q.answer);
+  }
+  function isAnswered(q, sel) {
+    sel = sel || [];
+    if (q.type === "match") return q.key.every(function (k, i) { return typeof sel[i] === "number" && sel[i] >= 0; });
+    return sel.length > 0;
+  }
+  function sessionPoints(s) {
+    var got = 0, total = 0;
+    s.qids.forEach(function (id) { var q = BY_ID[id]; var p = q.pts || 1; total += p; if (isCorrect(q, s.answers[id])) got += p; });
+    return { got: got, total: total };
+  }
+
+  function startOfficial(examId, part) {
+    var ex = officialById(examId);
+    if (!ex) return null;
+    var extra = part === "extra";
+    var qs = extra ? ex.extra : ex.questions;
+    var key = "official-" + examId + (extra ? "-extra" : "");
+    newSession(key, "official", ex.meta.shortTitle + (extra ? " – additional questions" : ""), qs.map(function (q) { return q.id; }), {
+      points: true, passPoints: extra ? 0 : ex.meta.passPoints,
+      timeLimitSec: extra ? 0 : ex.meta.minutes * 60, back: "#official"
+    });
+    return key;
+  }
 
   function submitSession(s) {
     if (s.submitted) return;
@@ -229,7 +287,9 @@
     });
     s.submitted = true;
     s.submittedAt = now;
-    state.attempts.push({ key: s.key, kind: s.kind, title: s.title, date: now, score: correct, total: s.qids.length, sec: Math.round((now - s.startedAt) / 1000) });
+    var att = { key: s.key, kind: s.kind, title: s.title, date: now, score: correct, total: s.qids.length, sec: Math.round((now - s.startedAt) / 1000) };
+    if (s.points) { var pts = sessionPoints(s); att.score = pts.got; att.total = pts.total; att.unit = "pts"; }
+    state.attempts.push(att);
     save();
   }
 
@@ -237,6 +297,7 @@
   function route() {
     hideTip();
     stopTimer();
+    activeSession = null;
     // Routes are plain hash names (e.g. #ch-2-test-1) so they also work inside sandboxed frames.
     var h = currentHash.replace(/^#\/?/, "");
     var m;
@@ -262,12 +323,19 @@
       renderSession(s);
     } else if (h === "mock") {
       if (!state.sessions.mock) renderMockIntro(); else renderSession(state.sessions.mock);
+    } else if (h === "official") {
+      renderOfficial();
+    } else if ((m = /^official-(.+?)(-extra)?$/.exec(h)) && officialById(m[1])) {
+      var okey = "official-" + m[1] + (m[2] || "");
+      if (!state.sessions[okey]) startOfficial(m[1], m[2] ? "extra" : "main");
+      renderSession(state.sessions[okey]);
     } else renderDashboard();
     renderSidebar();
     renderTopbar();
     window.scrollTo(0, 0);
   }
   var currentHash = location.hash || "#dashboard";
+  var activeSession = null;
   function go(h) {
     currentHash = h;
     try { if (location.hash !== h) history.pushState(null, "", h); } catch (e) { /* sandboxed frame: keep in-memory route */ }
@@ -320,6 +388,11 @@
     html += item("#dashboard", "📊 Statistics &amp; progress");
     html += item("#practice", "🎯 Weak-point practice", scoreBadge("practice-all"));
     html += item("#mock", "⏱ Mock exam (40 Q)", scoreBadge("mock"));
+    html += '<div class="nav-section">Official exams</div>';
+    html += item("#official", "🏛 All official exams");
+    OFFICIAL.forEach(function (e) {
+      html += item("#official-" + e.meta.id, "📄 " + esc(e.meta.shortTitle), scoreBadge("official-" + e.meta.id));
+    });
     html += '<div class="nav-section">Chapters</div>';
     CHAPTERS.forEach(function (ch) {
       var open = state.openChapters[ch.id] ? " open" : "";
@@ -347,8 +420,8 @@
   function renderTopbar() {
     var o = overallStats();
     var html = '<span title="Questions whose latest answer was correct">Learned: <b>' + pct(o.mastered, o.total) + "%</b></span>";
-    var s = state.sessions.mock;
-    if (currentHash === "#mock" && s && !s.submitted) html = '<span class="timer" id="timer">--:--</span>' + html;
+    var s = activeSession;
+    if (s && s.timeLimitSec && !s.submitted) html = '<span class="timer" id="timer">--:--</span>' + html;
     $topRight.innerHTML = html;
   }
 
@@ -400,11 +473,13 @@
   }
 
   function renderSession(s) {
+    activeSession = s;
     var submitted = s.submitted;
-    var answeredCount = s.qids.filter(function (id) { return (s.answers[id] || []).length; }).length;
+    var answeredCount = s.qids.filter(function (id) { return isAnswered(BY_ID[id], s.answers[id]); }).length;
     var html = '<div class="crumbs"><a href="' + s.back + '">← Back</a></div>';
     html += '<div class="quiz-head"><div><h1>' + esc(s.title) + '</h1><div class="muted small">' + s.qids.length + " questions · " +
-      (s.kind === "test" ? "fixed question set, options shuffled on each attempt" : "options shuffled") + "</div></div>";
+      (s.kind === "official" ? sessionPoints(s).total + " points · official ISTQB® questions in the original option order" + (s.timeLimitSec ? " · " + Math.round(s.timeLimitSec / 60) + " min timer" : "") :
+       s.kind === "test" ? "fixed question set, options shuffled on each attempt" : "options shuffled") + "</div></div>";
     html += '<label class="switch" title="Show explanations when hovering over an option before submitting"><input type="checkbox" id="hoverToggle"' + (state.settings.hoverBefore ? " checked" : "") + "> Study mode: hover explanations before submit</label></div>";
 
     if (submitted) html += resultBlock(s);
@@ -425,8 +500,18 @@
   function resultBlock(s) {
     var correct = s.qids.filter(function (id) { return isCorrect(BY_ID[id], s.answers[id]); }).length;
     var total = s.qids.length, wrong = total - correct;
-    var unanswered = s.qids.filter(function (id) { return !(s.answers[id] || []).length; }).length;
+    var unanswered = s.qids.filter(function (id) { return !isAnswered(BY_ID[id], s.answers[id]); }).length;
     var p = pct(correct, total), pass = correct / total >= PASS;
+    var pts = s.points ? sessionPoints(s) : null;
+    var verdict;
+    if (pts) {
+      p = pct(pts.got, pts.total);
+      var need = s.passPoints || Math.ceil(pts.total * PASS);
+      pass = pts.got >= need;
+      verdict = (pass ? "✅ Passed: " : "Not yet: ") + pts.got + " / " + pts.total + " points (pass mark " + need + " points)";
+    } else {
+      verdict = pass ? "✅ Passed (≥ " + Math.round(PASS * 100) + "%)" : "Not yet: you need ≥ " + Math.round(PASS * 100) + "% to pass";
+    }
     // LO breakdown for this attempt
     var byLO = {};
     s.qids.forEach(function (id) {
@@ -438,13 +523,13 @@
       return "<tr><td><span class='lo-code'>GenAI-" + code + "</span></td><td class='small'>" + esc(LO_INDEX[code].text) + "</td><td class='num'>" + r.c + "/" + r.n + "</td><td><div class='bar" + (r.c / r.n < PASS ? " weak" : "") + "'><div style='width:" + pct(r.c, r.n) + "%'></div></div></td></tr>";
     }).join("");
     var html = '<div class="card"><div class="result-hero"><div class="ring" style="--p:' + p + '"><div>' + p + '%</div></div><div>' +
-      '<div class="verdict">' + (pass ? "✅ Passed (≥ " + Math.round(PASS * 100) + "%)" : "Not yet: you need ≥ " + Math.round(PASS * 100) + "% to pass") + "</div>" +
+      '<div class="verdict">' + verdict + "</div>" +
       '<div class="result-stats" style="margin:10px 0"><span class="stat-pill ok">✓ ' + correct + ' correct</span><span class="stat-pill ko">✗ ' + wrong + " wrong</span>" +
       (unanswered ? '<span class="stat-pill neutral">' + unanswered + " unanswered</span>" : "") +
       '<span class="stat-pill neutral">⏱ ' + fmtTime((s.submittedAt - s.startedAt) / 1000) + "</span></div>" +
       '<div class="btn-row">' +
       (wrong ? '<button class="btn" id="retryWrong">Retry only my wrong answers</button>' : "") +
-      '<button class="btn secondary" id="retake">' + (s.kind === "test" ? "Retake this test" : "New question set") + "</button>" +
+      '<button class="btn secondary" id="retake">' + (s.kind === "test" || s.kind === "official" ? "Retake this test" : "New question set") + "</button>" +
       '<a class="btn ghost" href="#dashboard">View statistics</a></div></div></div>' +
       '<details style="margin-top:14px"><summary><b>Result by learning objective</b></summary><table class="tbl" style="margin-top:8px"><tr><th>LO</th><th>Objective</th><th>Score</th><th></th></tr>' + loRows + "</table></details>" +
       '<div class="filter-row"><button class="btn ghost" data-filter="all">Show all</button><button class="btn dark" data-filter="wrong">Only wrong (' + wrong + ')</button><button class="btn secondary" data-filter="right">Only correct (' + correct + ")</button></div>" +
@@ -460,8 +545,9 @@
     var ok = submitted && isCorrect(q, sel);
     var cls = "card question" + (submitted ? (ok ? " is-right" : " is-wrong") : "");
     var html = '<div class="' + cls + '" id="q-' + q.id + '" data-qid="' + q.id + '" data-ok="' + (submitted ? (ok ? 1 : 0) : "") + '">';
-    html += '<div class="q-top"><span class="q-num">Question ' + (i + 1) + '</span><span class="q-meta">GenAI-' + q.lo + " · " + LO_INDEX[q.lo].k + " · Ch. " + q.ch + "</span></div>";
+    html += '<div class="q-top"><span class="q-num">Question ' + (q.official ? "#" + q.num : i + 1) + (q.official ? " (" + q.pts + (q.pts > 1 ? " points" : " point") + ")" : "") + '</span><span class="q-meta">GenAI-' + q.lo + " · " + LO_INDEX[q.lo].k + " · Ch. " + q.ch + "</span></div>";
     html += '<div class="q-stem">' + esc(q.stem) + "</div>";
+    if (q.type === "match") return html + matchBlock(s, q, sel, ok) + "</div>";
     if (multi) html += '<div class="q-select">Select ' + (q.answer.length === 2 ? "TWO" : q.answer.length) + " options.</div>";
     html += '<div class="options">';
     order.forEach(function (oi, pos) {
@@ -489,6 +575,22 @@
     return html;
   }
 
+  function matchBlock(s, q, sel, ok) {
+    var submitted = s.submitted;
+    var html = '<div class="match">';
+    q.items.forEach(function (item, i) {
+      var v = typeof sel[i] === "number" ? sel[i] : -1;
+      var right = v === q.key[i];
+      html += '<div class="match-row' + (submitted ? (right ? " right" : " wrong") : "") + '"><span class="match-item">' + esc(item) + "</span>" +
+        '<select data-qid="' + q.id + '" data-item="' + i + '"' + (submitted ? " disabled" : "") + ' aria-label="' + esc(item) + '"><option value="-1">Choose…</option>' +
+        q.choices.map(function (c, ci) { return '<option value="' + ci + '"' + (ci === v ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>" +
+        (submitted && !right ? '<span class="match-fix">✓ ' + esc(q.choices[q.key[i]]) + "</span>" : "") + "</div>";
+    });
+    html += "</div>";
+    if (submitted) html += '<div class="q-result ' + (ok ? "ok" : "ko") + '"><b>' + (ok ? "✓ Correct." : "✗ Incorrect. The correct choice is shown under each wrong row.") + "</b><br>" + esc(q.why) + "</div>";
+    return html;
+  }
+
   function bindSession(s) {
     var root = document.getElementById("questions");
     var ht = document.getElementById("hoverToggle");
@@ -497,6 +599,15 @@
     if (!s.submitted) {
       root.addEventListener("change", function (e) {
         var inp = e.target;
+        if (inp.tagName === "SELECT" && inp.getAttribute("data-qid")) {
+          var mq = BY_ID[inp.getAttribute("data-qid")];
+          var arr = (s.answers[mq.id] || []).slice();
+          arr[parseInt(inp.getAttribute("data-item"), 10)] = parseInt(inp.value, 10);
+          s.answers[mq.id] = arr;
+          save();
+          updateAnswered();
+          return;
+        }
         if (!inp.name) return;
         var q = BY_ID[inp.name];
         var multi = q.answer.length > 1;
@@ -511,12 +622,15 @@
         card.querySelectorAll(".option").forEach(function (l) {
           l.classList.toggle("selected", sel.indexOf(parseInt(l.getAttribute("data-oi"), 10)) >= 0);
         });
-        var n = s.qids.filter(function (id) { return (s.answers[id] || []).length; }).length;
+        updateAnswered();
+      });
+      var updateAnswered = function () {
+        var n = s.qids.filter(function (id) { return isAnswered(BY_ID[id], s.answers[id]); }).length;
         document.getElementById("answeredInfo").textContent = n + " / " + s.qids.length + " answered";
         document.getElementById("progressFill").style.width = pct(n, s.qids.length) + "%";
-      });
+      };
       document.getElementById("submitBtn").onclick = function () {
-        var missing = s.qids.filter(function (id) { return !(s.answers[id] || []).length; }).length;
+        var missing = s.qids.filter(function (id) { return !isAnswered(BY_ID[id], s.answers[id]); }).length;
         var multiIncomplete = s.qids.filter(function (id) { var q = BY_ID[id]; var a = s.answers[id] || []; return q.answer.length > 1 && a.length && a.length !== q.answer.length; }).length;
         var msg = "";
         if (missing) msg += missing + " question(s) are unanswered. ";
@@ -535,6 +649,7 @@
       if (rw) rw.onclick = function () { var k = startRetryWrong(s.key); if (k) go("#retry-" + s.key); };
       document.getElementById("retake").onclick = function () {
         if (s.kind === "test") { delete state.sessions[s.key]; save(); route(); }
+        else if (s.kind === "official") { var om = /^official-(.+?)(-extra)?$/.exec(s.key); startOfficial(om[1], om[2] ? "extra" : "main"); route(); }
         else if (s.kind === "mock") { startMock(); route(); }
         else if (s.key === "practice-all") { startPractice("all"); route(); }
         else if (s.key === "practice-focus") { startPractice("focus", weakLOs(5).map(function (w) { return w.code; })); route(); }
@@ -597,6 +712,44 @@
   }
   function hideTip() { $tip.classList.remove("show"); }
   window.addEventListener("scroll", hideTip, { passive: true });
+
+  // ---------- Official exams page ----------
+  function renderOfficial() {
+    var html = '<div class="crumbs">Official exams</div><h1>Official CT-GenAI exams</h1>';
+    html += '<p class="muted">Every official sample exam published for ISTQB® CT-GenAI so far. Real exam questions are confidential and are never published: these sample exams are the closest official material.</p>';
+    html += '<div class="card"><h2 style="margin-top:0">Real exam format</h2><div class="exam-facts">' +
+      '<div><b>40</b><span>questions</span></div><div><b>46</b><span>points (some questions are worth 2)</span></div>' +
+      '<div><b>30</b><span>points to pass (65%)</span></div><div><b>60</b><span>minutes (+25% for non-native speakers)</span></div></div>' +
+      '<p class="small muted">Questions and points as in the official sample exam and the ASTQB sample (46 points, pass 30). Confirm the details for your session with iSQI.</p></div>';
+
+    html += '<div class="card"><h2 style="margin-top:0">Take in this app</h2><div class="test-cards">';
+    OFFICIAL.forEach(function (e) {
+      var k = "official-" + e.meta.id, la = lastAttempt(k), ba = bestAttempt(k);
+      var total = e.questions.reduce(function (a, q) { return a + q.pts; }, 0);
+      html += '<a class="test-card" href="#' + k + '"><div class="t">📄 ' + esc(e.meta.title) + '</div><div class="small muted">' + e.questions.length + " questions · " + total + " points · " + e.meta.minutes + " min timer</div>" +
+        '<div class="small muted">' + esc(e.meta.version) + "</div>" +
+        '<div class="small" style="margin-top:6px">' + (la ? "Last: <b>" + la.score + "/" + la.total + " pts</b> · Best: <b>" + ba.score + "/" + ba.total + " pts</b>" : "Not taken yet") + "</div></a>";
+      if (e.extra.length) {
+        var kx = k + "-extra", lx = lastAttempt(kx);
+        html += '<a class="test-card" href="#' + kx + '"><div class="t">🧩 ' + esc(e.meta.shortTitle) + ' – additional questions</div><div class="small muted">' + e.extra.length + " ordering and matching questions from the appendix</div>" +
+          '<div class="small" style="margin-top:6px">' + (lx ? "Last: <b>" + lx.score + "/" + lx.total + " pts</b>" : "Not taken yet") + "</div></a>";
+      }
+    });
+    html += '<a class="test-card" href="#mock"><div class="t">⏱ Mock exam (this app)</div><div class="small muted">40 new questions in the real exam format, drawn from all chapters</div></a>';
+    html += "</div>";
+    OFFICIAL.forEach(function (e) {
+      html += '<p class="small muted" style="margin-top:12px">' + esc(e.meta.source) + " Reproduced for non-commercial exam preparation with the source acknowledged. " +
+        e.meta.links.map(function (l) { return '<a href="' + l[1] + '" target="_blank" rel="noopener">' + esc(l[0]) + "</a>"; }).join(" · ") + "</p>";
+    });
+    html += "</div>";
+
+    html += '<div class="card"><h2 style="margin-top:0">Other official samples (open as PDF)</h2><p class="small muted">These are copyrighted with all rights reserved, so the app links to them instead of copying them.</p><ul class="link-list">' +
+      '<li><b>ASTQB CT-GenAI v1.1 Sample Exam</b> (46 points, pass 30) · <a href="https://atsqa.org/assets/documents/ASTQB-GenAI_Sample-Questions.pdf" target="_blank" rel="noopener">Questions</a> · <a href="https://atsqa.org/assets/documents/ASTQB-GenAI_Sample-Answers.pdf" target="_blank" rel="noopener">Answers</a></li>' +
+      '<li><b>ISTQB® Sample Exam set A v1.1</b> (for syllabus v1.1, German GTB edition) · <a href="https://isqi.org/ISTQB-Certified-Tester-Testing-with-Generative-AI-CT-GenAI/CT-GenAI" target="_blank" rel="noopener">iSQI CT-GenAI downloads</a></li>' +
+      '<li><b>ISTQB® CT-GenAI Syllabus v1.0</b> · <a href="https://atsqa.org/assets/documents/CT-GenAI-Syllabus-v1.0.pdf" target="_blank" rel="noopener">PDF</a></li>' +
+      "</ul></div>";
+    $app.innerHTML = html;
+  }
 
   // ---------- Dashboard ----------
   function renderDashboard() {
