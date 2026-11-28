@@ -1,0 +1,12 @@
+{
+  "name": "istqb-ct-genai-practice",
+  "version": "1.0.0",
+  "description": "Practice web app for the ISTQB Certified Tester – Testing with Generative AI (CT-GenAI) exam",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "validate": "node scripts/validate.js",
+    "test": "node scripts/validate.js"
+  },
+  "license": "MIT"
+}
