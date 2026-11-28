@@ -33,7 +33,7 @@ h4 { font-size: 1rem; margin: 1.2rem 0 .4rem; color: var(--green-strong); }
 
 /* Top bar */
 .topbar {
-  position: sticky; top: 0; z-index: 20;
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
   display: flex; align-items: center; gap: 12px;
   height: 56px; padding: 0 16px;
   background: var(--gray); color: var(--white);
@@ -232,3 +232,11 @@ h4 { font-size: 1rem; margin: 1.2rem 0 .4rem; color: var(--green-strong); }
   .tbl td, .tbl th { padding: 6px 5px; }
   .bar { min-width: 50px; }
 }
+
+/* In-page dialog and toast */
+.modal-backdrop { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--gray) 45%, transparent); display: grid; place-items: center; padding: 16px; }
+.modal { background: var(--white); border-radius: var(--radius); padding: 20px 22px; max-width: 420px; width: 100%; box-shadow: 0 10px 30px color-mix(in srgb, var(--gray) 35%, transparent); }
+.modal p { margin: 0 0 16px; color: var(--gray-dark); }
+.modal .btn-row { justify-content: flex-end; }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(20px); z-index: 70; background: var(--gray-dark); color: var(--white); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: calc(100% - 32px); }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }

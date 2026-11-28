@@ -129,7 +129,7 @@
       orders: {}, answers: {}, submitted: false,
       startedAt: Date.now(), submittedAt: null,
       timeLimitSec: opts.timeLimitSec || 0,
-      back: opts.back || "#/dashboard"
+      back: opts.back || "#dashboard"
     };
     qids.forEach(function (id) {
       var q = BY_ID[id];
@@ -145,7 +145,7 @@
     var s = state.sessions[key];
     var ids = testQuestions(ch, t).map(function (q) { return q.id; });
     if (!s || !sameSet(s.qids, ids)) {
-      s = newSession(key, "test", "Chapter " + ch + " – Test " + t, ids, { shuffleOptions: true, back: "#/ch/" + ch + "/summary" });
+      s = newSession(key, "test", "Chapter " + ch + " – Test " + t, ids, { shuffleOptions: true, back: "#ch-" + ch + "-summary" });
     }
     return s;
   }
@@ -181,11 +181,11 @@
   function startPractice(scope, focusLOs) {
     var pool, key, title, back;
     if (scope === "all") {
-      pool = BANK; key = "practice-all"; title = "Adaptive practice – weak points (all chapters)"; back = "#/dashboard";
+      pool = BANK; key = "practice-all"; title = "Adaptive practice – weak points (all chapters)"; back = "#dashboard";
     } else if (scope === "focus") {
-      pool = BANK; key = "practice-focus"; title = "Focused practice – " + focusLOs.map(function (c) { return "GenAI-" + c; }).join(", "); back = "#/dashboard";
+      pool = BANK; key = "practice-focus"; title = "Focused practice – " + focusLOs.map(function (c) { return "GenAI-" + c; }).join(", "); back = "#dashboard";
     } else {
-      pool = chapterQuestions(scope); key = "practice-ch" + scope; title = "Chapter " + scope + " – Adaptive practice"; back = "#/ch/" + scope + "/summary";
+      pool = chapterQuestions(scope); key = "practice-ch" + scope; title = "Chapter " + scope + " – Adaptive practice"; back = "#ch-" + scope + "-summary";
     }
     var ids = adaptivePick(pool, Math.min(TEST_SIZE, pool.length), focusLOs);
     newSession(key, "practice", title, ids, { shuffleOptions: true, back: back });
@@ -210,7 +210,7 @@
     per.forEach(function (x) {
       ids = ids.concat(shuffle(chapterQuestions(x.ch)).slice(0, x.n).map(function (q) { return q.id; }));
     });
-    newSession("mock", "mock", "Mock exam (" + MOCK_SIZE + " questions, " + MOCK_MINUTES + " min)", ids, { shuffleOptions: true, timeLimitSec: MOCK_MINUTES * 60, back: "#/dashboard" });
+    newSession("mock", "mock", "Mock exam (" + MOCK_SIZE + " questions, " + MOCK_MINUTES + " min)", ids, { shuffleOptions: true, timeLimitSec: MOCK_MINUTES * 60, back: "#dashboard" });
   }
 
   function isCorrect(q, sel) { return sameSet(sel || [], q.answer); }
@@ -237,37 +237,71 @@
   function route() {
     hideTip();
     stopTimer();
-    var h = location.hash.replace(/^#\/?/, "");
-    var parts = h.split("/").filter(Boolean);
+    // Routes are plain hash names (e.g. #ch-2-test-1) so they also work inside sandboxed frames.
+    var h = currentHash.replace(/^#\/?/, "");
+    var m;
     $side.classList.remove("open");
-    if (!parts.length || parts[0] === "dashboard") renderDashboard();
-    else if (parts[0] === "ch") {
-      var ch = parseInt(parts[1], 10);
-      if (!chapterById(ch)) return go("#/dashboard");
+    if (!h || h === "dashboard") renderDashboard();
+    else if ((m = /^ch-(\d+)(?:-(summary|practice|test-(\d+)))?$/.exec(h))) {
+      var ch = parseInt(m[1], 10);
+      if (!chapterById(ch)) return go("#dashboard");
       state.openChapters[ch] = true; save();
-      if (parts[2] === "test") renderSession(getOrCreateTestSession(ch, parseInt(parts[3], 10) || 1));
-      else if (parts[2] === "practice") {
+      if (m[3]) renderSession(getOrCreateTestSession(ch, Math.min(TESTS_PER_CHAPTER, parseInt(m[3], 10)) || 1));
+      else if (m[2] === "practice") {
         var key = "practice-ch" + ch;
         if (!state.sessions[key]) startPractice(ch);
         renderSession(state.sessions[key]);
       } else renderSummary(ch);
-    } else if (parts[0] === "practice") {
-      var k = parts[1] === "focus" ? "practice-focus" : "practice-all";
-      if (!state.sessions[k]) { if (k === "practice-focus") return go("#/dashboard"); startPractice("all"); }
+    } else if (h === "practice" || h === "practice-focus") {
+      var k = h === "practice-focus" ? "practice-focus" : "practice-all";
+      if (!state.sessions[k]) { if (k === "practice-focus") return go("#dashboard"); startPractice("all"); }
       renderSession(state.sessions[k]);
-    } else if (parts[0] === "retry" && parts[1]) {
-      var s = state.sessions["retry-" + parts[1]];
-      if (!s) return go("#/dashboard");
+    } else if (h.indexOf("retry-") === 0) {
+      var s = state.sessions[h];
+      if (!s) return go("#dashboard");
       renderSession(s);
-    } else if (parts[0] === "mock") {
+    } else if (h === "mock") {
       if (!state.sessions.mock) renderMockIntro(); else renderSession(state.sessions.mock);
     } else renderDashboard();
     renderSidebar();
     renderTopbar();
     window.scrollTo(0, 0);
   }
-  function go(h) { if (location.hash === h) route(); else location.hash = h; }
-  window.addEventListener("hashchange", route);
+  var currentHash = location.hash || "#dashboard";
+  function go(h) {
+    currentHash = h;
+    try { if (location.hash !== h) history.pushState(null, "", h); } catch (e) { /* sandboxed frame: keep in-memory route */ }
+    route();
+  }
+  window.addEventListener("hashchange", function () {
+    if (location.hash && location.hash !== currentHash) { currentHash = location.hash; route(); }
+  });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    e.preventDefault();
+    go(a.getAttribute("href"));
+  });
+
+  // ---------- In-page dialogs (browser confirm/alert are blocked in some frames) ----------
+  function confirmBox(msg, yesLabel, onYes) {
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal" role="dialog" aria-modal="true"><p>' + esc(msg) + '</p><div class="btn-row"><button class="btn ghost" data-act="no">Cancel</button><button class="btn" data-act="yes">' + esc(yesLabel) + "</button></div></div>";
+    document.body.appendChild(wrap);
+    wrap.querySelector('[data-act="yes"]').focus();
+    wrap.addEventListener("click", function (e) {
+      var act = e.target.getAttribute && e.target.getAttribute("data-act");
+      if (act || e.target === wrap) { wrap.remove(); if (act === "yes") onYes(); }
+    });
+  }
+  var toastTimer = null;
+  function toast(msg) {
+    var t = document.getElementById("toast");
+    if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove("show"); }, 3500);
+  }
 
   // ---------- Sidebar ----------
   function scoreBadge(key) {
@@ -277,15 +311,15 @@
     return '<span class="badge ' + (ok ? "good" : "bad") + '">' + a.score + "/" + a.total + "</span>";
   }
   function renderSidebar() {
-    var h = location.hash || "#/dashboard";
+    var h = currentHash;
     function item(href, label, extra, num) {
       var active = h === href ? " active" : "";
       return '<a class="nav-item' + active + '" href="' + href + '">' + (num ? '<span class="num">' + num + "</span>" : "") + '<span class="label">' + label + "</span>" + (extra || "") + "</a>";
     }
     var html = '<div class="nav-section">Overview</div>';
-    html += item("#/dashboard", "📊 Statistics &amp; progress");
-    html += item("#/practice", "🎯 Weak-point practice", scoreBadge("practice-all"));
-    html += item("#/mock", "⏱ Mock exam (40 Q)", scoreBadge("mock"));
+    html += item("#dashboard", "📊 Statistics &amp; progress");
+    html += item("#practice", "🎯 Weak-point practice", scoreBadge("practice-all"));
+    html += item("#mock", "⏱ Mock exam (40 Q)", scoreBadge("mock"));
     html += '<div class="nav-section">Chapters</div>';
     CHAPTERS.forEach(function (ch) {
       var open = state.openChapters[ch.id] ? " open" : "";
@@ -293,9 +327,9 @@
       html += '<div class="chapter' + open + '" data-ch="' + ch.id + '">';
       html += '<button class="nav-item ch-toggle" data-ch="' + ch.id + '"><span class="num">' + ch.id + '</span><span class="label">Chapter ' + ch.id + "<br><span class='small muted'>" + esc(ch.title) + '</span></span><span class="pct">' + pct(cs.mastered, cs.total) + '%</span><span class="chev">›</span></button>';
       html += '<div class="submenu">';
-      html += item("#/ch/" + ch.id + "/summary", "📘 Summary");
-      for (var t = 1; t <= TESTS_PER_CHAPTER; t++) html += item("#/ch/" + ch.id + "/test/" + t, "📝 Test " + t, scoreBadge(testKey(ch.id, t)));
-      html += item("#/ch/" + ch.id + "/practice", "🎯 Adaptive practice", scoreBadge("practice-ch" + ch.id));
+      html += item("#ch-" + ch.id + "-summary", "📘 Summary");
+      for (var t = 1; t <= TESTS_PER_CHAPTER; t++) html += item("#ch-" + ch.id + "-test-" + t, "📝 Test " + t, scoreBadge(testKey(ch.id, t)));
+      html += item("#ch-" + ch.id + "-practice", "🎯 Adaptive practice", scoreBadge("practice-ch" + ch.id));
       html += "</div></div>";
     });
     $side.innerHTML = html;
@@ -314,7 +348,7 @@
     var o = overallStats();
     var html = '<span title="Questions whose latest answer was correct">Learned: <b>' + pct(o.mastered, o.total) + "%</b></span>";
     var s = state.sessions.mock;
-    if (location.hash.indexOf("#/mock") === 0 && s && !s.submitted) html = '<span class="timer" id="timer">--:--</span>' + html;
+    if (currentHash === "#mock" && s && !s.submitted) html = '<span class="timer" id="timer">--:--</span>' + html;
     $topRight.innerHTML = html;
   }
 
@@ -329,10 +363,10 @@
     html += '<div class="card"><h2 style="margin-top:0">Practice this chapter</h2><div class="test-cards">';
     for (var t = 1; t <= TESTS_PER_CHAPTER; t++) {
       var k = testKey(chId, t), la = lastAttempt(k), ba = bestAttempt(k);
-      html += '<a class="test-card" href="#/ch/' + chId + "/test/" + t + '"><div class="t">📝 Test ' + t + '</div><div class="small muted">' + TEST_SIZE + " questions</div>" +
+      html += '<a class="test-card" href="#ch-' + chId + "-test-" + t + '"><div class="t">📝 Test ' + t + '</div><div class="small muted">' + TEST_SIZE + " questions</div>" +
         '<div class="small" style="margin-top:6px">' + (la ? "Last: <b>" + la.score + "/" + la.total + "</b> · Best: <b>" + ba.score + "/" + ba.total + "</b>" : "Not taken yet") + "</div></a>";
     }
-    html += '<a class="test-card" href="#/ch/' + chId + '/practice"><div class="t">🎯 Adaptive practice</div><div class="small muted">20 questions picked from your weak points in this chapter</div></a>';
+    html += '<a class="test-card" href="#ch-' + chId + '-practice"><div class="t">🎯 Adaptive practice</div><div class="small muted">20 questions picked from your weak points in this chapter</div></a>';
     html += "</div></div>";
 
     html += '<div class="card"><h2 style="margin-top:0">Learning objectives</h2><ul class="lo-list">';
@@ -411,7 +445,7 @@
       '<div class="btn-row">' +
       (wrong ? '<button class="btn" id="retryWrong">Retry only my wrong answers</button>' : "") +
       '<button class="btn secondary" id="retake">' + (s.kind === "test" ? "Retake this test" : "New question set") + "</button>" +
-      '<a class="btn ghost" href="#/dashboard">View statistics</a></div></div></div>' +
+      '<a class="btn ghost" href="#dashboard">View statistics</a></div></div></div>' +
       '<details style="margin-top:14px"><summary><b>Result by learning objective</b></summary><table class="tbl" style="margin-top:8px"><tr><th>LO</th><th>Objective</th><th>Score</th><th></th></tr>' + loRows + "</table></details>" +
       '<div class="filter-row"><button class="btn ghost" data-filter="all">Show all</button><button class="btn dark" data-filter="wrong">Only wrong (' + wrong + ')</button><button class="btn secondary" data-filter="right">Only correct (' + correct + ")</button></div>" +
       '<p class="hover-hint">Tip: hover over any option to see why it is correct or incorrect.</p></div>';
@@ -487,18 +521,18 @@
         var msg = "";
         if (missing) msg += missing + " question(s) are unanswered. ";
         if (multiIncomplete) msg += multiIncomplete + " multi-select question(s) have the wrong number of options selected. ";
-        if (msg && !confirm(msg + "Submit anyway?")) return;
-        submitSession(s);
-        route();
+        var doSubmit = function () { submitSession(s); route(); };
+        if (msg) confirmBox(msg + "Submit anyway?", "Submit", doSubmit); else doSubmit();
       };
       document.getElementById("resetBtn").onclick = function () {
-        if (!confirm("Clear all answers in this test?")) return;
-        s.answers = {}; s.startedAt = Date.now(); save(); route();
+        confirmBox("Clear all answers in this test?", "Clear answers", function () {
+          s.answers = {}; s.startedAt = Date.now(); save(); route();
+        });
       };
       if (s.timeLimitSec) startTimer(s);
     } else {
       var rw = document.getElementById("retryWrong");
-      if (rw) rw.onclick = function () { var k = startRetryWrong(s.key); if (k) go("#/retry/" + s.key); };
+      if (rw) rw.onclick = function () { var k = startRetryWrong(s.key); if (k) go("#retry-" + s.key); };
       document.getElementById("retake").onclick = function () {
         if (s.kind === "test") { delete state.sessions[s.key]; save(); route(); }
         else if (s.kind === "mock") { startMock(); route(); }
@@ -540,7 +574,7 @@
       var left = s.timeLimitSec - (Date.now() - s.startedAt) / 1000;
       var el = document.getElementById("timer");
       if (el) el.textContent = "⏱ " + fmtTime(left);
-      if (left <= 0) { stopTimer(); alert("Time is up! Your mock exam will be submitted."); submitSession(s); route(); }
+      if (left <= 0) { stopTimer(); submitSession(s); route(); toast("Time is up. Your mock exam was submitted."); }
     }
     tick();
     timerHandle = setInterval(tick, 1000);
@@ -594,9 +628,9 @@
       weak.forEach(function (w) {
         var lo = LO_INDEX[w.code];
         html += "<tr><td><span class='lo-code'>GenAI-" + w.code + "</span> <span class='k'>" + lo.k + "</span></td><td class='small'>" + esc(lo.text) + "</td><td class='num'>" + Math.round(w.score * 100) + "%</td><td><div class='bar weak'><div style='width:" + Math.round(w.score * 100) + "%'></div></div></td>" +
-          "<td><a class='small' href='#/ch/" + lo.chapter + "/summary'>Read summary</a></td></tr>";
+          "<td><a class='small' href='#ch-" + lo.chapter + "-summary'>Read summary</a></td></tr>";
       });
-      html += '</table><div class="btn-row" style="margin-top:14px"><button class="btn" id="focusBtn">Practise these weak points (20 questions)</button><a class="btn secondary" href="#/practice">Adaptive practice (all chapters)</a></div>';
+      html += '</table><div class="btn-row" style="margin-top:14px"><button class="btn" id="focusBtn">Practise these weak points (20 questions)</button><a class="btn secondary" href="#practice">Adaptive practice (all chapters)</a></div>';
     }
     html += "</div>";
 
@@ -605,8 +639,8 @@
     CHAPTERS.forEach(function (ch) {
       var cs = chapterStats(ch.id);
       var mini = "";
-      for (var t = 1; t <= TESTS_PER_CHAPTER; t++) mini += '<a href="#/ch/' + ch.id + "/test/" + t + '" style="text-decoration:none">T' + t + " " + scoreBadge(testKey(ch.id, t)) + "</a>";
-      html += '<div class="ch-row"><div><a href="#/ch/' + ch.id + '/summary"><b>Ch. ' + ch.id + "</b></a> " + esc(ch.title) + '<div class="small muted">Exam weight ≈ ' + Math.round(ch.minutes / TOTAL_MIN * 100) + "% · accuracy " + (cs.answered ? pct(cs.correct, cs.answered) + "%" : "—") + '</div><div class="tests-mini" style="margin-top:4px">' + mini + "</div></div>" +
+      for (var t = 1; t <= TESTS_PER_CHAPTER; t++) mini += '<a href="#ch-' + ch.id + "-test-" + t + '" style="text-decoration:none">T' + t + " " + scoreBadge(testKey(ch.id, t)) + "</a>";
+      html += '<div class="ch-row"><div><a href="#ch-' + ch.id + '-summary"><b>Ch. ' + ch.id + "</b></a> " + esc(ch.title) + '<div class="small muted">Exam weight ≈ ' + Math.round(ch.minutes / TOTAL_MIN * 100) + "% · accuracy " + (cs.answered ? pct(cs.correct, cs.answered) + "%" : "—") + '</div><div class="tests-mini" style="margin-top:4px">' + mini + "</div></div>" +
         '<div class="bar' + (cs.answered && cs.mastery < PASS ? " weak" : "") + '"><div style="width:' + pct(cs.mastered, cs.total) + '%"></div></div><div class="num" style="text-align:right;font-weight:700">' + pct(cs.mastered, cs.total) + "%</div></div>";
     });
     html += "</div>";
@@ -636,7 +670,7 @@
     $app.innerHTML = html;
 
     var fb = document.getElementById("focusBtn");
-    if (fb) fb.onclick = function () { startPractice("focus", weak.map(function (w) { return w.code; })); go("#/practice/focus"); };
+    if (fb) fb.onclick = function () { startPractice("focus", weak.map(function (w) { return w.code; })); go("#practice-focus"); };
     document.getElementById("exportBtn").onclick = function () {
       var blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
       var a = document.createElement("a");
@@ -647,14 +681,15 @@
       var f = e.target.files[0]; if (!f) return;
       var r = new FileReader();
       r.onload = function () {
-        try { var s = JSON.parse(r.result); if (!s.q || !s.attempts) throw new Error("bad"); state = s; save(); route(); alert("Progress imported."); }
-        catch (err) { alert("This file is not a valid progress export."); }
+        try { var s = JSON.parse(r.result); if (!s.q || !s.attempts) throw new Error("bad"); state = s; save(); route(); toast("Progress imported."); }
+        catch (err) { toast("This file is not a valid progress export. Choose a file made with Export progress."); }
       };
       r.readAsText(f);
     };
     document.getElementById("resetAll").onclick = function () {
-      if (!confirm("Delete ALL progress, statistics and test answers? This cannot be undone.")) return;
-      state = blankState(); save(); route();
+      confirmBox("Delete ALL progress, statistics and test answers? This cannot be undone.", "Delete everything", function () {
+        state = blankState(); save(); route(); toast("All progress was deleted.");
+      });
     };
   }
   function kpi(label, value, sub, accent) {
